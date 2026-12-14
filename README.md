@@ -4,13 +4,12 @@
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-A Telegram bot that finds **cheap multi-ticket flight routes** that regular
-aggregators miss, and alerts you when the price drops.
+Telegram-бот, который находит **дешёвые маршруты из нескольких отдельных билетов** — такие, которые
+обычные агрегаторы не показывают, — и присылает уведомление, когда цена падает.
 
-I built it for a real trip: **Samara (KUF) → Da Nang (DAD)** has no direct
-flights and the "official" connections are expensive. Booking 2–4 separate
-tickets through hubs (Moscow, Tashkent, Dubai, Chengdu, Bangkok, Ho Chi Minh…)
-is often much cheaper. This technique is called *virtual interlining*.
+Сделал под свой реальный перелёт: из **Самары (KUF) в Дананг (DAD)** прямых рейсов нет, а стыковки
+от авиакомпаний дорогие. Купить 2–4 отдельных билета через пересадочные хабы (Москва, Ташкент, Дубай,
+Чэнду, Бангкок, Хошимин…) часто намного дешевле. Такой подход называется *virtual interlining*.
 
 ```
 NEW LOWEST PRICE
@@ -24,120 +23,116 @@ NEW LOWEST PRICE
 3. TFU ➔ DAD · Regional Carrier · 12,880 RUB
 ```
 
-## Features
+## Возможности
 
-- **Route search over a graph of airports**: 1–4 separately booked tickets, with a
-  minimum layover between tickets (default 5h, to re-check luggage and pass
-  immigration) and a cap on total travel time.
-- **Several data sources, merged**: Travelpayouts / Aviasales Data API (free,
-  cached fares) and SerpApi Google Flights (live prices, paid quota). Without
-  any keys a **demo provider** with deterministic prices runs the whole pipeline.
-- **API quota protection**: tiered leg matrix (~150 airport pairs instead of
-  ~270), per-pair caches, a daily SerpApi budget and stale-cache fallback on errors.
-- **Prices in RUB and USD** with live exchange rates (cached, offline fallback).
-- **No spam**: an alert only when a new lowest price appears; big drops are flagged.
-- **Runtime settings from Telegram** (`/settings date 2027-03-10`), restricted to
-  admins and persisted in SQLite across restarts.
-- **Production setup**: multi-stage Docker image, non-root user, healthcheck
-  endpoint, log rotation, CI (lint + tests + Docker build).
+- **Поиск маршрутов по графу аэропортов**: от 1 до 4 отдельных билетов, минимальная пересадка между
+  билетами (по умолчанию 5 ч — получить и заново сдать багаж, пройти контроль) и ограничение общего времени.
+- **Несколько источников данных**: Travelpayouts / Aviasales Data API (бесплатно, кэшированные цены)
+  и SerpApi Google Flights (актуальные цены, платная квота). Без ключей работает **демо-источник**
+  с детерминированными ценами, так что весь конвейер можно проверить сразу.
+- **Экономия квоты API**: запрашиваются только осмысленные пары аэропортов (~150 вместо ~270), ответы
+  кэшируются, у SerpApi дневной лимит, при ошибке используется последний сохранённый ответ.
+- **Цены в рублях и долларах** по актуальному курсу (с кэшем и запасными значениями без сети).
+- **Без спама**: уведомление только при новом историческом минимуме, сильное падение отмечается отдельно.
+- **Настройки прямо из Telegram** (`/settings date 2027-03-10`) — только для админов, сохраняются в SQLite
+  и переживают перезапуск.
+- **Готов к продакшну**: многоэтапный Docker-образ, запуск не от root, healthcheck, ротация логов,
+  CI (линтер, тесты, сборка образа).
 
-## How it works
+## Как это работает
 
 ```mermaid
 flowchart LR
-    S[Scheduler<br/>every 5 min] --> M[Monitor]
-    U[Telegram user<br/>/check] --> B[Bot] --> M
+    S[Планировщик<br/>каждые 5 мин] --> M[Monitor]
+    U[Пользователь<br/>/check] --> B[Бот] --> M
     M --> G[GraphSearcher]
-    G -->|~150 airport pairs<br/>in parallel| P[MultiProvider]
+    G -->|~150 пар аэропортов<br/>параллельно| P[MultiProvider]
     P --> T[Travelpayouts]
     P --> SA[SerpApi]
     P --> D[Demo]
-    G -->|DFS with layover<br/>and time limits| M
-    M -->|price history| DB[(SQLite)]
-    M -->|new low?| B -->|alert| U
+    G -->|поиск в глубину<br/>с ограничениями| M
+    M -->|история цен| DB[(SQLite)]
+    M -->|новый минимум?| B -->|уведомление| U
 ```
 
-1. **Collect legs.** Every allowed airport pair is queried concurrently. The
-   matrix only goes "forward": origin → Russia/CIS hubs → Asian hubs → destination.
-2. **Combine.** A depth-first search links flights into routes, rejecting
-   connections that are too short or too long, revisits and routes over the time
-   limit. The cheapest route is kept for each itinerary and date.
-3. **Decide.** Prices are converted to RUB/USD, saved to history and compared with
-   the all-time low. Only improvements are sent to subscribers.
+1. **Сбор рейсов.** Все разрешённые пары аэропортов запрашиваются параллельно. Маршрут идёт только
+   «вперёд»: город вылета → хабы России и СНГ → хабы Азии → город назначения.
+2. **Сборка маршрутов.** Поиск в глубину соединяет рейсы в маршруты и отбрасывает слишком короткие
+   или длинные пересадки, повторные аэропорты и маршруты сверх лимита времени. Для каждого маршрута
+   и даты остаётся самый дешёвый вариант.
+3. **Решение.** Цены переводятся в рубли и доллары, сохраняются в историю и сравниваются с минимумом.
+   Подписчики получают только улучшения.
 
-## Quick start
+## Быстрый старт
 
 ```bash
-cp .env.example .env        # set TELEGRAM_BOT_TOKEN (from @BotFather)
+cp .env.example .env        # указать TELEGRAM_BOT_TOKEN (от @BotFather)
 docker compose up -d --build
 docker compose logs -f
 ```
 
-Without flight API keys the bot uses demo prices, so it works out of the box.
+Без ключей API бот работает на демо-ценах.
 
-Local development:
+Локальная разработка:
 
 ```bash
 python3.12 -m venv .venv && source .venv/bin/activate
-make install    # runtime + dev dependencies
+make install    # зависимости
 make test       # pytest
 make lint       # ruff
 make run        # python -m app.main
 ```
 
-## Bot commands
+## Команды бота
 
-| Command | What it does |
+| Команда | Что делает |
 |---|---|
-| `/start` | Subscribe to price alerts |
-| `/check` | Search right now and show the top routes |
-| `/status` | Search parameters, last run, price history |
-| `/settings` | Show settings; admins can change them: `date`, `flex`, `segments`, `min_layover`, `max_layover`, `drop` |
-| `/stop` | Unsubscribe |
+| `/start` | Подписаться на уведомления |
+| `/check` | Найти маршруты прямо сейчас |
+| `/status` | Параметры поиска, последний запуск, история цен |
+| `/settings` | Показать настройки; админ может менять `date`, `flex`, `segments`, `min_layover`, `max_layover`, `drop` |
+| `/stop` | Отписаться |
 
-## Configuration
+## Настройки
 
-All settings come from environment variables; see [`.env.example`](.env.example).
-The most important ones:
+Всё задаётся переменными окружения, полный список — в [`.env.example`](.env.example). Основные:
 
-| Variable | Default | Meaning |
+| Переменная | По умолчанию | Значение |
 |---|---|---|
-| `TELEGRAM_BOT_TOKEN` | — | Bot token, required |
-| `ADMIN_IDS` | empty | Telegram user ids allowed to change settings |
-| `TRAVELPAYOUTS_TOKEN`, `SERPAPI_KEY` | empty | Flight data sources (both optional) |
-| `ORIGIN`, `DESTINATION` | `KUF`, `DAD` | IATA codes |
-| `DEPART_DATE` | today + 30 days | Target departure date, `±SEARCH_DATE_FLEX_DAYS` |
-| `MAX_SEGMENTS` | `4` | Max separate tickets |
-| `MIN_CONNECT_HOURS` / `MAX_CONNECT_HOURS` | `5` / `20` | Allowed layover between tickets |
-| `CHECK_INTERVAL_MINUTES` | `5` | How often to search |
+| `TELEGRAM_BOT_TOKEN` | — | Токен бота, обязателен |
+| `ADMIN_IDS` | пусто | Telegram ID тех, кто может менять настройки |
+| `TRAVELPAYOUTS_TOKEN`, `SERPAPI_KEY` | пусто | Источники данных (оба необязательны) |
+| `ORIGIN`, `DESTINATION` | `KUF`, `DAD` | Коды аэропортов IATA |
+| `DEPART_DATE` | сегодня + 30 дней | Дата вылета, ± `SEARCH_DATE_FLEX_DAYS` |
+| `MAX_SEGMENTS` | `4` | Максимум отдельных билетов |
+| `MIN_CONNECT_HOURS` / `MAX_CONNECT_HOURS` | `5` / `20` | Допустимая пересадка между билетами |
+| `CHECK_INTERVAL_MINUTES` | `5` | Как часто искать |
 
-## Project layout
+## Структура
 
 ```
 app/
-├── main.py          # wiring: providers, storage, scheduler, bot
-├── config.py        # typed settings from env + validated runtime overrides
-├── graph.py         # leg matrix + DFS route search
-├── monitor.py       # search cycle and alert rules
-├── bot.py           # aiogram v3 handlers
-├── formatter.py     # Telegram HTML messages
-├── currency.py      # FX rates with cache and fallback
+├── main.py          # сборка: источники, база, планировщик, бот
+├── config.py        # типизированные настройки из env + проверка изменений во время работы
+├── graph.py         # матрица перелётов + поиск в глубину
+├── monitor.py       # цикл поиска и правила уведомлений
+├── bot.py           # обработчики aiogram 3
+├── formatter.py     # HTML-сообщения для Telegram
+├── currency.py      # курсы валют с кэшем и запасными значениями
 ├── storage.py       # SQLite (aiosqlite)
-├── health.py        # GET /health for Docker
+├── health.py        # GET /health для Docker
 └── providers/       # Travelpayouts, SerpApi, Demo, MultiProvider
-tests/               # unit and end-to-end tests on demo data
+tests/               # unit-тесты и сквозной прогон на демо-данных
 ```
 
-Adding a data source means subclassing `FlightProvider` and implementing
-`search_one_way()`.
+Чтобы добавить источник данных, достаточно унаследовать `FlightProvider` и реализовать `search_one_way()`.
 
-## Limitations
+## Ограничения
 
-- Separate tickets carry risk: if the first flight is late, the next airline owes
-  you nothing. The minimum layover reduces that risk but doesn't remove it.
-- Travelpayouts prices are cached from real users' searches over the last 48h,
-  so rare pairs may have no data.
+- Отдельные билеты — это риск: если первый рейс опоздал, следующая авиакомпания ничего не должна.
+  Минимальная пересадка снижает риск, но не убирает его.
+- Цены Travelpayouts — кэш реальных поисков за последние 48 часов, по редким направлениям данных может не быть.
 
-## License
+## Лицензия
 
 MIT
